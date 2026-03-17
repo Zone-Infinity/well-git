@@ -1,130 +1,73 @@
 # well-git
 
-**Well… it's Git.**
+**Note:**  
+The `clone` command in this project uses the `git2` crate (libgit2).  
+Implementing the full Git smart HTTP protocol + packfile parsing turned out to be *way* bigger than expected during the
+challenge, so I delegated that part to libgit2.
 
-A small educational re-implementation of Git built while working through the **Codecrafters "Build Your Own Git"
-challenge**.
-
-The goal of this project was to understand Git’s internal architecture by implementing its core plumbing commands from
-scratch in Rust.
-
-This is not meant to replace Git. It’s a learning project to explore how Git actually works under the hood.
+Everything else here was implemented manually.
 
 ---
 
-# About the Challenge
+Well… it's Git.
 
-This repository was built while completing the [**Codecrafters Build Your Own Git challenge
-**](https://app.codecrafters.io/courses/git).
+This is a small Rust project where I rebuilt parts of Git while doing the  
+Codecrafters **Build Your Own Git** challenge:
 
-The challenge walks through implementing Git step-by-step, starting from basic object storage and gradually building up
-the internal Git object model.
+https://app.codecrafters.io/courses/git/overview
 
-Instead of using Git itself, the challenge requires you to implement:
-
-- Git object storage
-- SHA-1 hashing
-- Tree structures
-- Commit objects
-- Object compression
-- Packfile decoding
-- Repository cloning
-
-It’s a surprisingly effective way to understand Git internals.
+The goal was to understand how Git actually works internally instead of just using it.
 
 ---
 
-# Features Implemented
+## What works
 
-### Repository Setup
+These commands are implemented:
 
-- `init` — initialize a `.git` directory
+```
+init
+hash-object
+cat-file
+ls-tree
+write-tree
+commit-tree
+clone
+```
 
-### Object Storage
-
-- `hash-object` — create blob objects
-- `cat-file` — read object contents
-
-### Tree Objects
-
-- `write-tree` — create tree objects from the working directory
-- `ls-tree` — inspect tree objects
-
-### Commit Objects
-
-- `commit-tree` — create commit objects
-
-These implement Git’s core object model:
+The core Git pieces are implemented:
 
 ```
 blob   → file contents
-tree   → directory structure
-commit → snapshot referencing tree + parent
+tree   → directories
+commit → snapshots of the project
 ```
 
-Together these objects form Git’s **content-addressed Merkle DAG**.
+Objects are stored in `.git/objects` using SHA-1 hashes, just like real Git.
 
 ---
 
-# Clone Support
-
-The final challenge stage was implementing:
-
-```
-git clone
-```
-
-Which requires:
-
-- Git Smart HTTP protocol
-- packfile parsing
-- object unpacking
-- repository checkout
-
-That part turned out to be **much harder than expected**.
-
-The clone implementation in this repository was therefore **assisted / vibe-coded** after getting stuck in packfile
-parsing.
-
-Everything else in the repository was implemented manually during the challenge.
-
----
-
-# Running
+## Running
 
 ```
 cargo run -- init
 cargo run -- hash-object -w file.txt
 cargo run -- cat-file -p <hash>
 cargo run -- write-tree
-cargo run -- commit-tree <tree> -m "message"
-cargo run -- clone <url> <directory>
+cargo run -- ls-tree --name-only <tree_sha>
+cargo run -- commit-tree <tree_sha> -m "message"
+cargo run -- clone <repo_url> <directory>
 ```
 
 ---
 
-# What I Learned
+## Why this project exists
 
-Some interesting things about Git:
+Mostly curiosity.
 
-- Git stores everything as **objects addressed by SHA-1**
-- Trees and commits form a **directed acyclic graph**
-- Packfiles allow efficient transfer of large repositories
-- Git’s internal formats are surprisingly **simple and readable**
+Git looks magical until you realize it's basically storing **snapshots of files using hashes**.
 
----
-
-# Final Thoughts
-
-Building Git from scratch turned out to be one of the best ways to understand how version control systems actually work.
-
-Highly recommend the Codecrafters challenge if you're interested in:
-
-- distributed systems
-- storage systems
-- Git internals
-- building complex tools from scratch
+Rebuilding parts of it was a fun way to understand what actually happens inside `.git`.
 
 ---
 
-**Well… it's Git.**
+Well… it's Git.
