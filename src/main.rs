@@ -1,10 +1,7 @@
 mod commands;
 mod utils;
 
-use commands::{
-    cat_file::cat_file, hash_object::hash_object, init::init, ls_tree::ls_tree,
-    write_tree::write_tree,
-};
+use commands::*;
 use std::env;
 
 fn main() {
@@ -21,6 +18,7 @@ fn main() {
         "hash-object" => println!("{}", hash_object(&args[2..])),
         "ls-tree" => ls_tree(&args[2..]),
         "write-tree" => println!("{}", write_tree(".")),
+        "commit-tree" => println!("{}", commit_tree(&args[2..])),
         cmd => println!("unknown command: {}", cmd),
     }
 }
