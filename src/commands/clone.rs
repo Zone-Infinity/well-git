@@ -1,4 +1,5 @@
 use crate::utils::object::{read_object, store_object};
+use flate2::read::ZlibDecoder;
 use reqwest::blocking::Client;
 use std::fs;
 use std::io::{Cursor, Read};
@@ -11,6 +12,8 @@ pub fn clone_repo(url: &str, dir: &str) {
 
     let head = discover_head(url);
     let pack = fetch_pack(url, &head);
+
+    let pack = extract_pack(&pack);
 
     unpack_pack(&pack);
 
@@ -43,6 +46,42 @@ fn fetch_pack(url: &str, head: &str) -> Vec<u8> {
     resp.to_vec()
 }
 
+fn extract_pack(data: &[u8]) -> Vec<u8> {
+    let mut i = 0;
+    let mut out = Vec::new();
+
+    while i + 4 <= data.len() {
+        let len_str = std::str::from_utf8(&data[i..i + 4]).unwrap();
+        let len = usize::from_str_radix(len_str, 16).unwrap();
+
+        i += 4;
+
+        if len == 0 {
+            continue;
+        }
+
+        let payload_len = len - 4;
+
+        if i + payload_len > data.len() {
+            break;
+        }
+
+        let payload = &data[i..i + payload_len];
+
+        if payload.len() > 0 {
+            let band = payload[0];
+
+            if band == 1 {
+                out.extend_from_slice(&payload[1..]);
+            }
+        }
+
+        i += payload_len;
+    }
+
+    out
+}
+
 fn unpack_pack(data: &[u8]) {
     let start = data
         .windows(4)
@@ -54,7 +93,7 @@ fn unpack_pack(data: &[u8]) {
     let mut header = [0u8; 4];
     cursor.read_exact(&mut header).unwrap();
 
-    let version = read_u32(&mut cursor);
+    let _version = read_u32(&mut cursor);
     let count = read_u32(&mut cursor);
 
     for _ in 0..count {
@@ -74,7 +113,7 @@ fn unpack_object<R: Read>(cursor: &mut R) {
 
     let obj_type = (first[0] >> 4) & 0x7;
 
-    let mut size = (first[0] & 0x0f) as usize;
+    let mut _size = (first[0] & 0x0f) as usize;
     let mut shift = 4;
 
     if first[0] & 0x80 != 0 {
@@ -82,7 +121,7 @@ fn unpack_object<R: Read>(cursor: &mut R) {
             let mut b = [0u8; 1];
             cursor.read_exact(&mut b).unwrap();
 
-            size |= ((b[0] & 0x7f) as usize) << shift;
+            _size |= ((b[0] & 0x7f) as usize) << shift;
             shift += 7;
 
             if b[0] & 0x80 == 0 {
@@ -91,7 +130,7 @@ fn unpack_object<R: Read>(cursor: &mut R) {
         }
     }
 
-    let mut z = flate2::read::ZlibDecoder::new(cursor);
+    let mut z = ZlibDecoder::new(cursor);
 
     let mut data = Vec::new();
     z.read_to_end(&mut data).unwrap();
