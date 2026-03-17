@@ -14,8 +14,30 @@ fn init() {
     println!("Initialized git directory");
 }
 
+fn sha1_hex(data: &[u8]) -> String {
+    let mut hasher = Sha1::new();
+    hasher.update(data);
+    format!("{:x}", hasher.finalize())
+}
+
+fn store_object(object: &[u8]) -> String {
+    let hash = sha1_hex(object);
+
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(object).unwrap();
+    let compressed = encoder.finish().unwrap();
+
+    let dir = format!(".git/objects/{}", &hash[..2]);
+    fs::create_dir_all(&dir).unwrap();
+
+    let path = format!("{}/{}", dir, &hash[2..]);
+    fs::write(path, compressed).unwrap();
+
+    hash
+}
+
 fn read_object(hash: &str) -> Vec<u8> {
-    let path = format!(".git/objects/{}/{}", &hash[0..2], &hash[2..]);
+    let path = format!(".git/objects/{}/{}", &hash[..2], &hash[2..]);
     let compressed = fs::read(path).unwrap();
 
     let mut decoder = ZlibDecoder::new(compressed.as_slice());
@@ -25,12 +47,11 @@ fn read_object(hash: &str) -> Vec<u8> {
     decompressed
 }
 
-fn write_object(hash: &str, data: &[u8]) {
-    let object_dir = format!(".git/objects/{}", &hash[0..2]);
-    fs::create_dir_all(&object_dir).unwrap();
-
-    let path = format!("{}/{}", object_dir, &hash[2..]);
-    fs::write(path, data).unwrap();
+fn hex_to_bytes(hex: &str) -> Vec<u8> {
+    (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect()
 }
 
 fn cat_file(args: &[String]) {
@@ -40,36 +61,24 @@ fn cat_file(args: &[String]) {
     }
 
     let object = read_object(&args[1]);
-
     let null_pos = object.iter().position(|&b| b == 0).unwrap();
     let content = &object[null_pos + 1..];
 
     print!("{}", String::from_utf8_lossy(content));
 }
 
-fn hash_object(args: &[String]) {
+fn hash_object(args: &[String]) -> String {
     if args.len() < 2 || args[0] != "-w" {
-        println!("Usage: hash-object -w <file>");
-        return;
+        panic!("Usage: hash-object -w <file>");
     }
 
     let content = fs::read(&args[1]).unwrap();
 
     let header = format!("blob {}\0", content.len());
     let mut object = header.into_bytes();
-    object.extend(&content);
+    object.extend(content);
 
-    let mut hasher = Sha1::new();
-    hasher.update(&object);
-    let hash = format!("{:x}", hasher.finalize());
-
-    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
-    encoder.write_all(&object).unwrap();
-    let compressed = encoder.finish().unwrap();
-
-    write_object(&hash, &compressed);
-
-    println!("{}", hash);
+    store_object(&object)
 }
 
 fn ls_tree(args: &[String]) {
@@ -82,7 +91,6 @@ fn ls_tree(args: &[String]) {
     let hash = if name_only { &args[1] } else { &args[0] };
 
     let object = read_object(hash);
-
     let header_end = object.iter().position(|&b| b == 0).unwrap();
     let content = &object[header_end + 1..];
 
@@ -122,6 +130,50 @@ fn ls_tree(args: &[String]) {
     }
 }
 
+fn write_tree(path: &str) -> String {
+    let mut entries: Vec<(String, String, String)> = Vec::new();
+
+    for entry in fs::read_dir(path).unwrap() {
+        let entry = entry.unwrap();
+        let name = entry.file_name().into_string().unwrap();
+
+        if name == ".git" {
+            continue;
+        }
+
+        let full_path = entry.path();
+
+        let (mode, hash) = if entry.file_type().unwrap().is_dir() {
+            ("40000".to_string(), write_tree(full_path.to_str().unwrap()))
+        } else {
+            (
+                "100644".to_string(),
+                hash_object(&["-w".to_string(), full_path.to_str().unwrap().to_string()]),
+            )
+        };
+
+        entries.push((mode, name, hash));
+    }
+
+    entries.sort_by(|a, b| a.1.cmp(&b.1));
+
+    let mut payload = Vec::new();
+
+    for (mode, name, hash) in &entries {
+        payload.extend(mode.as_bytes());
+        payload.push(b' ');
+        payload.extend(name.as_bytes());
+        payload.push(0);
+        payload.extend(hex_to_bytes(hash));
+    }
+
+    let header = format!("tree {}\0", payload.len());
+    let mut object = header.into_bytes();
+    object.extend(payload);
+
+    store_object(&object)
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
 
@@ -133,8 +185,9 @@ fn main() {
     match args[1].as_str() {
         "init" => init(),
         "cat-file" => cat_file(&args[2..]),
-        "hash-object" => hash_object(&args[2..]),
+        "hash-object" => println!("{}", hash_object(&args[2..])),
         "ls-tree" => ls_tree(&args[2..]),
+        "write-tree" => println!("{}", write_tree(".")),
         cmd => println!("unknown command: {}", cmd),
     }
 }
