@@ -111,13 +111,13 @@ fn ls_tree(args: &[String]) {
     let mut header = String::new();
     loop {
         let next = content.next();
-        if (next.is_none()) {
+        if next.is_none() {
             break;
         }
 
         let some = next.unwrap();
 
-        if (*some == 0) {
+        if *some == 0 {
             let mut split = header.split(" ");
 
             let mode = split.next().unwrap();
@@ -129,7 +129,7 @@ fn ls_tree(args: &[String]) {
             if !name_only {
                 print!(" ");
             }
-            for i in 0..20 {
+            for _i in 0..20 {
                 let hash_c = content.next().unwrap();
                 if !name_only {
                     print!("{:02x}", hash_c)
