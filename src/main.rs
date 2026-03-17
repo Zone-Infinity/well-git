@@ -1,60 +1,104 @@
 use flate2::bufread::ZlibDecoder;
+use flate2::write::ZlibEncoder;
+use flate2::Compression;
+use sha1::{Digest, Sha1};
 #[allow(unused_imports)]
 use std::env;
 #[allow(unused_imports)]
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
+
+fn init() {
+    fs::create_dir(".git").unwrap();
+    fs::create_dir(".git/objects").unwrap();
+    fs::create_dir(".git/refs").unwrap();
+    fs::write(".git/HEAD", "ref: refs/heads/main\n").unwrap();
+    println!("Initialized git directory");
+}
+
+fn cat_file(args: &[String]) {
+    if (args.len() == 0) {
+        println!("Please provide a tag");
+        return;
+    }
+
+    if (args[0] != "-p") {
+        println!("Tag not found");
+        return;
+    }
+
+    if (args.len() == 1) {
+        println!("Please provide a path to a git repo");
+        return;
+    }
+
+    let hash = &args[1];
+    let path = format!(".git/objects/{}/{}", &hash[0..2], &hash[2..]);
+
+    let compressed_bytes = fs::read(path).unwrap();
+
+    let mut decoder = ZlibDecoder::new(compressed_bytes.as_slice());
+    let mut decompressed = Vec::new();
+    decoder.read_to_end(&mut decompressed).unwrap();
+
+    let null_pos = decompressed.iter().position(|&b| b == 0).unwrap();
+
+    let content = &decompressed[null_pos + 1..];
+
+    print!("{}", String::from_utf8_lossy(content));
+}
+
+fn hash_object(args: &[String]) {
+    if (args.len() == 0) {
+        println!("Please provide a tag");
+        return;
+    }
+
+    if (args[0] != "-w") {
+        println!("Tag not found");
+        return;
+    }
+
+    if (args.len() == 1) {
+        println!("Please provide a path to file");
+        return;
+    }
+
+    let file_content = fs::read_to_string(&args[1]).unwrap();
+
+    let header = format!("blob {}\0", file_content.len());
+    let mut object = header.into_bytes();
+    object.extend(file_content.as_bytes());
+
+    let mut hasher = Sha1::new();
+    hasher.update(&object);
+    let hash = format!("{:x}", hasher.finalize());
+
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(&object).unwrap();
+    let compressed = encoder.finish().unwrap();
+
+    let object_dir = format!(".git/objects/{}", &hash[0..2]);
+    fs::create_dir_all(&object_dir).unwrap();
+
+    let path = format!("{}/{}", object_dir, &hash[2..]);
+    fs::write(path, compressed).unwrap();
+
+    println!("{}", hash);.,
+}
 
 fn main() {
-    // You can use print statements as follows for debugging, they'll be visible when running tests.
-    eprintln!("Logs from your program will appear here!");
-
     let args: Vec<String> = env::args().collect();
-    if args[1] == "init" {
-        fs::create_dir(".git").unwrap();
-        fs::create_dir(".git/objects").unwrap();
-        fs::create_dir(".git/refs").unwrap();
-        fs::write(".git/HEAD", "ref: refs/heads/main\n").unwrap();
-        println!("Initialized git directory");
+
+    if args.len() < 2 {
+        println!("No command provided");
         return;
     }
 
-    if args[1] == "cat-file" {
-        if (args.len() <= 2) {
-            println!("Please provide a tag");
-            return;
-        }
-
-        if (args[2] != "-p") {
-            println!("Tag not found");
-            return;
-        }
-
-        if (args.len() <= 3) {
-            println!("Please provide a path to a git repo");
-            return;
-        }
-
-        let hash = args[3].clone();
-
-        let dir = &hash[0..2];
-        let file = &hash[2..];
-
-        let path = format!(".git/objects/{}/{}", dir, file);
-
-        let compressed_bytes = fs::read(path).unwrap();
-
-        let mut decoder = ZlibDecoder::new(compressed_bytes.as_slice());
-        let mut decompressed = Vec::new();
-        decoder.read_to_end(&mut decompressed).unwrap();
-
-        let null_pos = decompressed.iter().position(|&b| b == 0).unwrap();
-
-        let content = &decompressed[null_pos + 1..];
-
-        print!("{}", String::from_utf8_lossy(content));
-        return;
+    match args[1].as_str() {
+        "init" => init(),
+        "cat-file" => cat_file(&args[2..]),
+        "hash-object" => hash_object(&args[2..]),
+        cmd => println!("unknown command: {}", cmd),
     }
-
-    println!("unknown command: {}", args[1])
 }
