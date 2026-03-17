@@ -37,7 +37,10 @@ fn discover_head(url: &str) -> String {
 fn fetch_pack(url: &str, head: &str) -> Vec<u8> {
     let url = format!("{}/git-upload-pack", url);
 
-    let body = format!("0032want {}\n00000009done\n", head);
+    let body = format!(
+        "0032want {} multi_ack_detailed side-band-64k thin-pack ofs-delta\n00000009done\n",
+        head
+    );
 
     let client = Client::new();
 
