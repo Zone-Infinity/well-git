@@ -19,6 +19,7 @@ fn main() {
         "ls-tree" => ls_tree(&args[2..]),
         "write-tree" => println!("{}", write_tree(".")),
         "commit-tree" => println!("{}", commit_tree(&args[2..])),
+        "clone" => clone_repo(&args[2], &args[3]),
         cmd => println!("unknown command: {}", cmd),
     }
 }
