@@ -84,7 +84,7 @@ fn hash_object(args: &[String]) {
     let path = format!("{}/{}", object_dir, &hash[2..]);
     fs::write(path, compressed).unwrap();
 
-    println!("{}", hash);.,
+    println!("{}", hash);
 }
 
 fn main() {
