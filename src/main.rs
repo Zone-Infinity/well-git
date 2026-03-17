@@ -17,17 +17,17 @@ fn init() {
 }
 
 fn cat_file(args: &[String]) {
-    if (args.len() == 0) {
+    if args.len() == 0 {
         println!("Please provide a tag");
         return;
     }
 
-    if (args[0] != "-p") {
+    if args[0] != "-p" {
         println!("Tag not found");
         return;
     }
 
-    if (args.len() == 1) {
+    if args.len() == 1 {
         println!("Please provide a path to a git repo");
         return;
     }
@@ -49,17 +49,17 @@ fn cat_file(args: &[String]) {
 }
 
 fn hash_object(args: &[String]) {
-    if (args.len() == 0) {
+    if args.len() == 0 {
         println!("Please provide a tag");
         return;
     }
 
-    if (args[0] != "-w") {
+    if args[0] != "-w" {
         println!("Tag not found");
         return;
     }
 
-    if (args.len() == 1) {
+    if args.len() == 1 {
         println!("Please provide a path to file");
         return;
     }
