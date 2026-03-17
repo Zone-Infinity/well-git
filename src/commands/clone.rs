@@ -13,7 +13,7 @@ pub fn clone_repo(url: &str, dir: &str) {
     let head = discover_head(url);
     let response = fetch_pack(url, &head);
 
-    let pack = decode_sideband_stream(&response);
+    let pack = extract_pack(&response);
 
     unpack_pack(&pack);
 
@@ -22,6 +22,7 @@ pub fn clone_repo(url: &str, dir: &str) {
 
 fn discover_head(url: &str) -> String {
     let url = format!("{}/info/refs?service=git-upload-pack", url);
+
     let text = reqwest::blocking::get(url).unwrap().text().unwrap();
 
     for line in text.lines() {
@@ -53,13 +54,14 @@ fn fetch_pack(url: &str, head: &str) -> Vec<u8> {
     resp.to_vec()
 }
 
-fn decode_sideband_stream(data: &[u8]) -> Vec<u8> {
+fn extract_pack(data: &[u8]) -> Vec<u8> {
     let mut i = 0;
+    let mut saw_nak = false;
     let mut out = Vec::new();
 
     while i + 4 <= data.len() {
-        let len_str = std::str::from_utf8(&data[i..i + 4]).unwrap();
-        let len = usize::from_str_radix(len_str, 16).unwrap();
+        let len = usize::from_str_radix(std::str::from_utf8(&data[i..i + 4]).unwrap(), 16).unwrap();
+
         i += 4;
 
         if len == 0 {
@@ -73,6 +75,14 @@ fn decode_sideband_stream(data: &[u8]) -> Vec<u8> {
         }
 
         let payload = &data[i..i + payload_len];
+
+        if !saw_nak {
+            if payload == b"NAK\n" {
+                saw_nak = true;
+            }
+            i += payload_len;
+            continue;
+        }
 
         if payload.len() > 1 {
             let band = payload[0];
@@ -137,6 +147,7 @@ fn unpack_object<R: Read>(cursor: &mut R) {
     }
 
     let mut z = ZlibDecoder::new(cursor);
+
     let mut data = Vec::new();
     z.read_to_end(&mut data).unwrap();
 
@@ -157,6 +168,7 @@ fn unpack_object<R: Read>(cursor: &mut R) {
 
 fn checkout_commit(commit: &str, path: &str) {
     let obj = read_object(commit);
+
     let text = String::from_utf8_lossy(&obj);
 
     let mut tree_sha = "";
@@ -183,6 +195,7 @@ fn checkout_tree(tree: &str, base: &str) {
         let name_end = content[i..].iter().position(|&b| b == 0).unwrap() + i;
 
         let entry = std::str::from_utf8(&content[i..name_end]).unwrap();
+
         let mut parts = entry.split(' ');
 
         let mode = parts.next().unwrap();
