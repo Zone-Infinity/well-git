@@ -13,8 +13,6 @@ pub fn clone_repo(url: &str, dir: &str) {
     let head = discover_head(url);
     let pack = fetch_pack(url, &head);
 
-    let pack = extract_pack(&pack);
-
     unpack_pack(&pack);
 
     checkout_commit(&head, ".");
@@ -41,45 +39,17 @@ fn fetch_pack(url: &str, head: &str) -> Vec<u8> {
 
     let client = Client::new();
 
-    let resp = client.post(url).body(body).send().unwrap().bytes().unwrap();
+    let resp = client
+        .post(url)
+        .header("Content-Type", "application/x-git-upload-pack-request")
+        .header("Accept", "application/x-git-upload-pack-result")
+        .body(body)
+        .send()
+        .unwrap()
+        .bytes()
+        .unwrap();
 
     resp.to_vec()
-}
-
-fn extract_pack(data: &[u8]) -> Vec<u8> {
-    let mut i = 0;
-    let mut out = Vec::new();
-
-    while i + 4 <= data.len() {
-        let len_str = std::str::from_utf8(&data[i..i + 4]).unwrap();
-        let len = usize::from_str_radix(len_str, 16).unwrap();
-
-        i += 4;
-
-        if len == 0 {
-            continue;
-        }
-
-        let payload_len = len - 4;
-
-        if i + payload_len > data.len() {
-            break;
-        }
-
-        let payload = &data[i..i + payload_len];
-
-        if payload.len() > 0 {
-            let band = payload[0];
-
-            if band == 1 {
-                out.extend_from_slice(&payload[1..]);
-            }
-        }
-
-        i += payload_len;
-    }
-
-    out
 }
 
 fn unpack_pack(data: &[u8]) {
@@ -139,7 +109,7 @@ fn unpack_object<R: Read>(cursor: &mut R) {
         1 => "commit",
         2 => "tree",
         3 => "blob",
-        _ => panic!("unsupported object"),
+        _ => panic!("unsupported object type"),
     };
 
     let header = format!("{} {}\0", type_str, data.len());
