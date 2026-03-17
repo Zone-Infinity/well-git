@@ -87,6 +87,62 @@ fn hash_object(args: &[String]) {
     println!("{}", hash);
 }
 
+fn ls_tree(args: &[String]) {
+    if args.len() == 0 {
+        println!("Please provide a tag");
+        return;
+    }
+
+    let name_only = args[0] == "--name-only";
+
+    let hash = if name_only { &args[1] } else { &args[0] };
+
+    let path = format!(".git/objects/{}/{}", &hash[0..2], &hash[2..]);
+
+    let compressed_bytes = fs::read(path).unwrap();
+
+    let mut decoder = ZlibDecoder::new(compressed_bytes.as_slice());
+    let mut decompressed = Vec::new();
+    decoder.read_to_end(&mut decompressed).unwrap();
+
+    let null_pos = decompressed.iter().position(|&b| b == 0).unwrap();
+    let content = &mut decompressed[null_pos + 1..].iter();
+
+    let mut header = String::new();
+    loop {
+        let next = content.next();
+        if (next.is_none()) {
+            break;
+        }
+
+        let some = next.unwrap();
+
+        if (*some == 0) {
+            let mut split = header.split(" ");
+
+            let mode = split.next().unwrap();
+            if !name_only {
+                print!("{} ", mode);
+            }
+            print!("{}", split.next().unwrap());
+
+            if !name_only {
+                print!(" ");
+            }
+            for i in 0..20 {
+                let hash_c = content.next().unwrap();
+                if !name_only {
+                    print!("{:02x}", hash_c)
+                }
+            }
+
+            println!();
+            header = String::new();
+            continue;
+        }
+        header.push(*some as char);
+    }
+}
 fn main() {
     let args: Vec<String> = env::args().collect();
 
@@ -99,6 +155,7 @@ fn main() {
         "init" => init(),
         "cat-file" => cat_file(&args[2..]),
         "hash-object" => hash_object(&args[2..]),
+        "ls-tree" => ls_tree(&args[2..]),
         cmd => println!("unknown command: {}", cmd),
     }
 }
