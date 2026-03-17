@@ -1,111 +1,100 @@
-use crate::utils::object::{read_object, store_object};
 use flate2::read::ZlibDecoder;
 use reqwest::blocking::Client;
+use sha1::{Digest, Sha1};
 use std::fs;
-use std::io::{Cursor, Read};
+use std::io::{Cursor, Read, Write};
+use std::path::Path;
 
 pub fn clone_repo(url: &str, dir: &str) {
-    fs::create_dir_all(dir).unwrap();
-    std::env::set_current_dir(dir).unwrap();
+    fs::create_dir_all(format!("{dir}/.git/objects")).unwrap();
+    fs::create_dir_all(format!("{dir}/.git/refs")).unwrap();
+    fs::write(format!("{dir}/.git/HEAD"), "ref: refs/heads/main\n").unwrap();
 
-    crate::commands::init::init();
+    let refs = discover_refs(url);
+    let head = refs
+        .iter()
+        .find(|(_, name)| name == "HEAD")
+        .map(|(h, _)| h.clone())
+        .expect("HEAD not found");
 
-    let head = discover_head(url);
-    let response = fetch_pack(url, &head);
+    let pack = fetch_pack(url, &head);
 
-    let pack = extract_pack(&response);
+    unpack_pack(&pack, dir);
 
-    unpack_pack(&pack);
-
-    checkout_commit(&head, ".");
+    checkout_commit(dir, &head);
 }
 
-fn discover_head(url: &str) -> String {
-    let url = format!("{}/info/refs?service=git-upload-pack", url);
+fn discover_refs(url: &str) -> Vec<(String, String)> {
+    let url = format!("{url}/info/refs?service=git-upload-pack");
 
-    let text = reqwest::blocking::get(url).unwrap().text().unwrap();
+    let resp = reqwest::blocking::get(url).unwrap().bytes().unwrap();
 
-    for line in text.lines() {
-        if line.contains("HEAD") {
-            return line[4..44].to_string();
-        }
-    }
-
-    panic!("HEAD not found");
+    parse_pkt_refs(&resp)
 }
 
 fn fetch_pack(url: &str, head: &str) -> Vec<u8> {
-    let url = format!("{}/git-upload-pack", url);
+    let url = format!("{url}/git-upload-pack");
 
     let body = format!(
-        "0032want {} multi_ack_detailed side-band-64k thin-pack ofs-delta\n00000009done\n",
+        "0032want {} side-band-64k thin-pack ofs-delta\n00000009done\n",
         head
     );
 
     let client = Client::new();
 
-    let resp = client
+    client
         .post(url)
         .header("Content-Type", "application/x-git-upload-pack-request")
-        .header("Accept", "application/x-git-upload-pack-result")
         .body(body)
         .send()
         .unwrap()
         .bytes()
-        .unwrap();
-
-    resp.to_vec()
+        .unwrap()
+        .to_vec()
 }
 
-fn extract_pack(data: &[u8]) -> Vec<u8> {
-    let mut i = 0;
-    let mut saw_nak = false;
-    let mut out = Vec::new();
+fn parse_pkt_refs(data: &[u8]) -> Vec<(String, String)> {
+    let mut refs = Vec::new();
+    let mut pos = 0;
 
-    while i + 4 <= data.len() {
-        let len = usize::from_str_radix(std::str::from_utf8(&data[i..i + 4]).unwrap(), 16).unwrap();
-
-        i += 4;
+    while pos + 4 <= data.len() {
+        let len =
+            usize::from_str_radix(std::str::from_utf8(&data[pos..pos + 4]).unwrap(), 16).unwrap();
 
         if len == 0 {
+            pos += 4;
             continue;
         }
 
-        let payload_len = len - 4;
+        let line = &data[pos + 4..pos + len];
+        let text = std::str::from_utf8(line).unwrap().trim_end();
 
-        if i + payload_len > data.len() {
-            break;
-        }
-
-        let payload = &data[i..i + payload_len];
-
-        if !saw_nak {
-            if payload == b"NAK\n" {
-                saw_nak = true;
-            }
-            i += payload_len;
+        if text.contains("# service=") {
+            pos += len;
             continue;
         }
 
-        if payload.len() > 1 {
-            let band = payload[0];
+        if text.len() > 40 {
+            let hash = &text[..40];
+            let name = text[41..].split('\0').next().unwrap();
 
-            if band == 1 {
-                out.extend_from_slice(&payload[1..]);
-            }
+            refs.push((hash.to_string(), name.to_string()));
         }
 
-        i += payload_len;
+        pos += len;
     }
 
-    out
+    refs
 }
 
-fn unpack_pack(data: &[u8]) {
-    let start = data
-        .windows(4)
+fn find_pack(data: &[u8]) -> usize {
+    data.windows(4)
         .position(|w| w == b"PACK")
-        .expect("PACK header not found");
+        .expect("PACK header not found")
+}
+
+fn unpack_pack(data: &[u8], repo: &str) {
+    let start = find_pack(data);
 
     let mut cursor = Cursor::new(&data[start..]);
 
@@ -116,7 +105,7 @@ fn unpack_pack(data: &[u8]) {
     let count = read_u32(&mut cursor);
 
     for _ in 0..count {
-        unpack_object(&mut cursor);
+        unpack_object(&mut cursor, repo);
     }
 }
 
@@ -126,21 +115,21 @@ fn read_u32<R: Read>(r: &mut R) -> u32 {
     u32::from_be_bytes(buf)
 }
 
-fn unpack_object<R: Read>(cursor: &mut R) {
+fn unpack_object<R: Read>(cursor: &mut R, repo: &str) {
     let mut first = [0u8; 1];
     cursor.read_exact(&mut first).unwrap();
 
-    let obj_type = (first[0] >> 4) & 0x7;
+    let obj_type = (first[0] >> 4) & 7;
 
-    let mut _size = (first[0] & 0x0f) as usize;
     let mut shift = 4;
+    let mut size = (first[0] & 0xf) as usize;
 
     if first[0] & 0x80 != 0 {
         loop {
             let mut b = [0u8; 1];
             cursor.read_exact(&mut b).unwrap();
 
-            _size |= ((b[0] & 0x7f) as usize) << shift;
+            size |= ((b[0] & 0x7f) as usize) << shift;
             shift += 7;
 
             if b[0] & 0x80 == 0 {
@@ -149,80 +138,98 @@ fn unpack_object<R: Read>(cursor: &mut R) {
         }
     }
 
-    let mut z = ZlibDecoder::new(cursor);
+    let mut decoder = ZlibDecoder::new(cursor);
 
     let mut data = Vec::new();
-    z.read_to_end(&mut data).unwrap();
+    decoder.read_to_end(&mut data).unwrap();
 
-    let type_str = match obj_type {
+    let kind = match obj_type {
         1 => "commit",
         2 => "tree",
         3 => "blob",
-        _ => panic!("unsupported object type"),
+        _ => panic!("unsupported object"),
     };
 
-    let header = format!("{} {}\0", type_str, data.len());
+    let header = format!("{kind} {}\0", data.len());
 
-    let mut object = header.into_bytes();
-    object.extend(data);
+    let mut store = header.into_bytes();
+    store.extend(data);
 
-    store_object(&object);
+    let hash = hex::encode(Sha1::digest(&store));
+
+    let (d, f) = hash.split_at(2);
+
+    let obj_dir = format!("{repo}/.git/objects/{d}");
+    fs::create_dir_all(&obj_dir).unwrap();
+
+    let path = format!("{obj_dir}/{f}");
+
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+
+    encoder.write_all(&store).unwrap();
+
+    fs::write(path, encoder.finish().unwrap()).unwrap();
 }
 
-fn checkout_commit(commit: &str, path: &str) {
-    let obj = read_object(commit);
+fn checkout_commit(repo: &str, commit: &str) {
+    let obj = read_object_from_repo(repo, commit);
 
     let text = String::from_utf8_lossy(&obj);
 
-    let mut tree_sha = "";
+    let tree = text.lines().find(|l| l.starts_with("tree ")).unwrap()[5..].to_string();
 
-    for line in text.lines() {
-        if line.starts_with("tree ") {
-            tree_sha = &line[5..];
-            break;
-        }
-    }
-
-    checkout_tree(tree_sha, path);
+    checkout_tree(repo, &tree, Path::new(repo));
 }
 
-fn checkout_tree(tree: &str, base: &str) {
-    let obj = read_object(tree);
+fn checkout_tree(repo: &str, tree: &str, base: &Path) {
+    let obj = read_object_from_repo(repo, tree);
 
     let null = obj.iter().position(|&b| b == 0).unwrap();
-    let content = &obj[null + 1..];
 
-    let mut i = 0;
+    let mut data = &obj[null + 1..];
 
-    while i < content.len() {
-        let name_end = content[i..].iter().position(|&b| b == 0).unwrap() + i;
+    while !data.is_empty() {
+        let space = data.iter().position(|&b| b == b' ').unwrap();
 
-        let entry = std::str::from_utf8(&content[i..name_end]).unwrap();
+        let mode = std::str::from_utf8(&data[..space]).unwrap();
 
-        let mut parts = entry.split(' ');
+        let rest = &data[space + 1..];
 
-        let mode = parts.next().unwrap();
-        let name = parts.next().unwrap();
+        let null = rest.iter().position(|&b| b == 0).unwrap();
 
-        let sha_start = name_end + 1;
-        let sha_end = sha_start + 20;
+        let name = std::str::from_utf8(&rest[..null]).unwrap();
 
-        let sha = content[sha_start..sha_end]
-            .iter()
-            .map(|b| format!("{:02x}", b))
-            .collect::<String>();
+        let sha = hex::encode(&rest[null + 1..null + 21]);
 
-        let path = format!("{}/{}", base, name);
+        let path = base.join(name);
 
         if mode == "40000" {
             fs::create_dir_all(&path).unwrap();
-            checkout_tree(&sha, &path);
+            checkout_tree(repo, &sha, &path);
         } else {
-            let blob = read_object(&sha);
+            let blob = read_object_from_repo(repo, &sha);
+
             let null = blob.iter().position(|&b| b == 0).unwrap();
+
             fs::write(&path, &blob[null + 1..]).unwrap();
         }
 
-        i = sha_end;
+        data = &rest[null + 21..];
     }
+}
+
+fn read_object_from_repo(repo: &str, hash: &str) -> Vec<u8> {
+    let (d, f) = hash.split_at(2);
+
+    let path = format!("{repo}/.git/objects/{d}/{f}");
+
+    let compressed = fs::read(path).unwrap();
+
+    let mut decoder = ZlibDecoder::new(&compressed[..]);
+
+    let mut buf = Vec::new();
+
+    decoder.read_to_end(&mut buf).unwrap();
+
+    buf
 }
